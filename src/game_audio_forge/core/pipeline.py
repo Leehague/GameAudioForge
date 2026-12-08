@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from game_audio_forge.core.batch import BatchImportSummary, ColabOutputMeta
 from game_audio_forge.core.config import AppConfig
 from game_audio_forge.core.models import (
     AssetRequest,
@@ -142,6 +144,89 @@ class AudioPipeline:
             dsp_metrics=dsp_result.metrics,
         )
         return self.staging.upsert_item(item)
+
+    def import_batch(
+        self,
+        source_dir: Path,
+        *,
+        overwrite: bool = False,
+        ids: list[str] | None = None,
+    ) -> BatchImportSummary:
+        """Import Colab/Drive batch outputs (`*.meta.json` + `.wav`) through DSP into staging.
+
+        Supports idempotent resume: already-staged asset IDs are skipped unless `overwrite=True`.
+        """
+
+        src_root = Path(source_dir)
+        if not src_root.exists() or not src_root.is_dir():
+            raise FileNotFoundError(f"Batch source directory not found: {src_root}")
+
+        existing_manifest = self.staging.load()
+        id_filter = set(ids) if ids else None
+
+        summary = BatchImportSummary(source_dir=str(src_root))
+        meta_files = sorted(src_root.glob("*.meta.json"))
+
+        for meta_path in meta_files:
+            try:
+                raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                meta = ColabOutputMeta.model_validate(raw_meta)
+            except Exception as exc:
+                summary.failed.append({"file": meta_path.name, "error": f"Invalid metadata: {exc}"})
+                continue
+
+            if id_filter is not None and meta.id not in id_filter:
+                continue
+
+            if not overwrite and meta.id in existing_manifest.items:
+                summary.skipped_existing_ids.append(meta.id)
+                continue
+
+            audio_path = src_root / meta.audio_file
+            if not audio_path.exists():
+                summary.failed.append(
+                    {
+                        "id": meta.id,
+                        "file": meta.audio_file,
+                        "error": f"Audio file not found: {audio_path}",
+                    }
+                )
+                continue
+
+            try:
+                samples, sample_rate = load_audio(audio_path)
+                measured_dur = round(samples.shape[0] / float(sample_rate), 3)
+                request = meta.to_asset_request(duration_sec=measured_dur)
+                preset = resolve_dsp_preset(request)
+
+                self.staging.ensure_dir()
+                raw_path = self.staging.staging_dir / f"{request.id}.wav"
+                save_audio(raw_path, samples, sample_rate, fmt="wav")
+
+                dsp_result = process_audio(samples, sample_rate, preset)
+                processed_path = self.staging.staging_dir / f"{request.id}_processed.{preset.output_format}"
+                save_audio(processed_path, dsp_result.samples, dsp_result.sample_rate, fmt=preset.output_format)
+
+                item = self._build_staging_item(
+                    request=request,
+                    raw_path=raw_path,
+                    processed_path=processed_path,
+                    output_format=preset.output_format,
+                    provider=meta.provider,
+                    source=meta.source,
+                    model_id=meta.model_id,
+                    license_name=meta.license,
+                    seed=meta.seed,
+                    duration_requested_sec=meta.duration_requested_sec or measured_dur,
+                    dsp_metrics=dsp_result.metrics,
+                )
+                self.staging.upsert_item(item)
+                existing_manifest.items[item.id] = item
+                summary.imported_ids.append(item.id)
+            except Exception as exc:
+                summary.failed.append({"id": meta.id, "file": meta.audio_file, "error": str(exc)})
+
+        return summary
 
     def review(
         self,

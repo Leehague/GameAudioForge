@@ -11,16 +11,20 @@
 
 ```text
 GameAudioForge/
-├── audio_tool.py                   # 루트 CLI & GUI 진입점
-├── deploy/modal_app.py             # Modal Serverless GPU 워커 (Stable Audio Open 1.0)
-├── docs/export_contract_jangbaek.md# 제 1 고객(장백비록) Export 계약 샘플
+├── audio_tool.py                     # 루트 CLI & GUI 진입점
+├── deploy/
+│   ├── modal_app.py                  # Modal Serverless GPU 워커 (Stable Audio Open 1.0)
+│   └── colab_batch.ipynb             # Google Colab + Drive 배치 생성 노트북 (영구 캐시 토글 + Resume)
+├── docs/
+│   ├── export_contract_jangbaek.md   # 제 1 고객(장백비록) Export 계약 샘플
+│   └── colab_jobs_jangbaek.sample.json # 장백비록 데모용 Colab 배치 작업 샘플
 ├── src/game_audio_forge/
-│   ├── core/                       # 도메인 모델, .env 설정, StagingStore, AudioPipeline
-│   ├── providers/                  # AudioProvider (MockAudioProvider, ModalAudioProvider)
-│   ├── dsp/                        # 카테고리 프리셋, LUFS 정규화, True Peak 리미팅, 무음 트리밍, 심리스 루프
-│   ├── exporters/                  # AudioExporter (JangbaekExporter, UniversalExporter)
-│   └── ui/                         # PySide6 검토·승인 슬림 스튜디오 + 오프스크린 --self-test
-└── tests/                          # pytest 검증 스위트
+│   ├── core/                         # 도메인 모델, 배치 스키마, .env 설정, StagingStore, AudioPipeline
+│   ├── providers/                    # AudioProvider (MockAudioProvider, ModalAudioProvider)
+│   ├── dsp/                          # 카테고리 프리셋, LUFS 정규화, True Peak 리미팅, 무음 트리밍, 심리스 루프
+│   ├── exporters/                    # AudioExporter (JangbaekExporter, UniversalExporter)
+│   └── ui/                           # PySide6 검토·승인 슬림 스튜디오 + 오프스크린 --self-test
+└── tests/                            # pytest 검증 스위트
 ```
 
 ### DSP 카테고리 기본 프리셋
@@ -67,6 +71,19 @@ MODAL_API_TOKEN=your-bearer-token
 pip install -e .[modal]
 modal secret create gaf-secrets HF_TOKEN=hf_xxx MODAL_API_TOKEN=your-bearer-token
 modal deploy deploy/modal_app.py
+```
+
+### 대안: Google Colab + Google Drive 배치 생성 (Modal 없이 사용)
+
+1. `docs/colab_jobs_jangbaek.sample.json`을 참고해 Google Drive의 `MyDrive/GameAudioForge/jobs/colab_jobs.json`에 생성 목록을 업로드합니다.
+2. `deploy/colab_batch.ipynb`를 Google Colab에서 열고 GPU 런타임(T4/L4/A100)으로 실행합니다.
+   - **`USE_DRIVE_MODEL_CACHE = True`**: 최초 1회 다운로드한 모델을 Drive(`MyDrive/GameAudioForge/models/`)에 영구 아카이브하고, 이후 세션에서는 **Drive → Colab 로컬 SSD(`/tmp`)로 순차 복사 후 오프라인 로드**하여 FUSE 병목 없이 버전 고정 실행합니다.
+   - **`RESUME = True`**: 런타임이 중간에 끊겨도 이미 완료된 `<id>.wav` + `<id>.meta.json`은 자동 건너뛰며, 원자적 파일 저장(`.tmp` → rename)으로 반쪽 파일 손상을 방지합니다.
+3. Google Drive 동기화 폴더의 `outputs/`를 로컬 PC에서 한 번에 스테이징으로 임포트합니다(이미 스테이징된 ID는 자동 스킵, 재처리 시 `--overwrite`).
+
+```powershell
+python audio_tool.py import-batch --dir "G:\내 드라이브\GameAudioForge\outputs" --json
+python audio_tool.py ui
 ```
 
 ---

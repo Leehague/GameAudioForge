@@ -81,6 +81,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--crossfade-sec", type=float, default=None)
     p_imp.add_argument("--json", action="store_true", dest="as_json")
 
+    # import-batch (Colab / Google Drive output folder -> DSP -> audio_staging/)
+    p_imp_batch = sub.add_parser(
+        "import-batch",
+        help="Batch-import Colab/Drive outputs (*.meta.json + .wav) through DSP into audio_staging/",
+    )
+    p_imp_batch.add_argument(
+        "--dir",
+        required=True,
+        type=Path,
+        dest="source_dir",
+        help="Directory containing Colab output *.meta.json and .wav files",
+    )
+    p_imp_batch.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Re-import and re-process items even if their ID already exists in audio_staging/",
+    )
+    p_imp_batch.add_argument(
+        "--ids",
+        default=None,
+        help="Optional comma-separated subset of asset IDs to import",
+    )
+    p_imp_batch.add_argument("--json", action="store_true", dest="as_json")
+
     # status / list
     p_status = sub.add_parser("status", aliases=["list"], help="List staged audio assets and review states")
     p_status.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
@@ -160,6 +184,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 crossfade_sec=args.crossfade_sec,
             )
             _emit({"ok": True, "item": item.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "import-batch":
+            ids = [s.strip() for s in args.ids.split(",") if s.strip()] if args.ids else None
+            summary = pipeline.import_batch(
+                args.source_dir,
+                overwrite=args.overwrite,
+                ids=ids,
+            )
+            _emit({"ok": True, "batch_import": summary.model_dump()}, as_json=as_json)
             return 0
 
         if args.command in ("status", "list"):
