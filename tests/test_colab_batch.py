@@ -27,6 +27,24 @@ def test_sample_colab_jobs_manifest_validates() -> None:
     assert by_id["sfx_sword_slash_01"].effective_generation_duration() == 1.2
 
 
+def test_jangbaek_sfx_batch_covers_all_contract_bindings() -> None:
+    sfx_batch_path = REPO_ROOT / "docs" / "colab_jobs_jangbaek_sfx.json"
+    contract_path = REPO_ROOT / "docs" / "export_contract_jangbaek.md"
+
+    batch = BatchJobManifest.model_validate(json.loads(sfx_batch_path.read_text(encoding="utf-8")))
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+
+    # Every job in the SFX-only pack must be sfx or ui
+    assert all(job.category in ("sfx", "ui") for job in batch.jobs)
+    covered_ids = {job.variant_of or job.id for job in batch.jobs}
+
+    expected_sfx_ids = set(contract["bindings"]["skills"].values()) | set(
+        contract["bindings"]["events"].values()
+    )
+    missing = expected_sfx_ids - covered_ids
+    assert not missing, f"Missing SFX bindings in colab_jobs_jangbaek_sfx.json: {missing}"
+
+
 def test_colab_notebook_is_valid_json_and_compiles() -> None:
     nb_path = REPO_ROOT / "deploy" / "colab_batch.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))

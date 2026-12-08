@@ -16,8 +16,10 @@ GameAudioForge/
 │   ├── modal_app.py                  # Modal Serverless GPU 워커 (Stable Audio Open 1.0)
 │   └── colab_batch.ipynb             # Google Colab + Drive 배치 생성 노트북 (영구 캐시 토글 + Resume)
 ├── docs/
-│   ├── export_contract_jangbaek.md   # 제 1 고객(장백비록) Export 계약 샘플
-│   └── colab_jobs_jangbaek.sample.json # 장백비록 데모용 Colab 배치 작업 샘플
+│   ├── export_contract_jangbaek.md      # 제 1 고객(장백비록) Export 계약 샘플
+│   ├── colab_jobs_jangbaek_sfx.json     # 장백비록 데모 전체 SFX/UI 전용 Colab 배치 (바인딩 100% 커버)
+│   ├── flow_music_prompts_jangbaek.md   # 장백비록 데모 BGM 4곡 Google Flow Music 프롬프트 & Import 가이드
+│   └── colab_jobs_jangbaek.sample.json  # BGM+SFX 혼합 Colab 배치 샘플
 ├── src/game_audio_forge/
 │   ├── core/                         # 도메인 모델, 배치 스키마, .env 설정, StagingStore, AudioPipeline
 │   ├── providers/                    # AudioProvider (MockAudioProvider, ModalAudioProvider)
@@ -73,9 +75,12 @@ modal secret create gaf-secrets HF_TOKEN=hf_xxx MODAL_API_TOKEN=your-bearer-toke
 modal deploy deploy/modal_app.py
 ```
 
-### 대안: Google Colab + Google Drive 배치 생성 (Modal 없이 사용)
+### 권장 하이브리드 워크플로우 (장백비록 데모 — 추가 비용 \$0)
 
-1. `docs/colab_jobs_jangbaek.sample.json`을 참고해 Google Drive의 `MyDrive/GameAudioForge/jobs/colab_jobs.json`에 생성 목록을 업로드합니다.
+- **BGM (4곡)**: Google AI Pro 혜택의 **Google Flow Music**에서 [docs/flow_music_prompts_jangbaek.md](docs/flow_music_prompts_jangbaek.md) 프롬프트로 WAV/MP3 생성 → `audio_tool.py import`
+- **SFX / UI (10종·12파일)**: **Google Colab + 5TB Drive**에서 `docs/colab_jobs_jangbaek_sfx.json`을 `MyDrive/GameAudioForge/jobs/colab_jobs.json`으로 업로드 후 [deploy/colab_batch.ipynb](deploy/colab_batch.ipynb) 실행 → `audio_tool.py import-batch`
+
+1. `docs/colab_jobs_jangbaek_sfx.json`을 Google Drive의 `MyDrive/GameAudioForge/jobs/colab_jobs.json`으로 업로드합니다.
 2. `deploy/colab_batch.ipynb`를 Google Colab에서 열고 GPU 런타임(T4/L4/A100)으로 실행합니다.
    - **`USE_DRIVE_MODEL_CACHE = True`**: 최초 1회 다운로드한 모델을 Drive(`MyDrive/GameAudioForge/models/`)에 영구 아카이브하고, 이후 세션에서는 **Drive → Colab 로컬 SSD(`/tmp`)로 순차 복사 후 오프라인 로드**하여 FUSE 병목 없이 버전 고정 실행합니다.
    - **`RESUME = True`**: 런타임이 중간에 끊겨도 이미 완료된 `<id>.wav` + `<id>.meta.json`은 자동 건너뛰며, 원자적 파일 저장(`.tmp` → rename)으로 반쪽 파일 손상을 방지합니다.
