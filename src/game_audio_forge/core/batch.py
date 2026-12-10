@@ -43,6 +43,7 @@ class BatchJobItem(BaseModel):
     max_voices: int | None = Field(default=None, ge=1, le=64)
     target_lufs: float | None = None
     crossfade_sec: float | None = Field(default=None, ge=0.0, le=10.0)
+    force: bool = False
 
     @field_validator("id")
     @classmethod
@@ -172,3 +173,14 @@ class BatchPushSummary(BaseModel):
     remote_file_id: str | None = None
     job_count: int
     job_ids: list[str] = Field(default_factory=list)
+
+
+class BatchPullSummary(BaseModel):
+    """Structured result returned by `batch-pull` CLI `--json`."""
+
+    backend: Literal["gdrive_cli", "local_drive_dir"]
+    source: str
+    out_dir: str
+    downloaded_files: list[str] = Field(default_factory=list)
+    skipped_existing_files: list[str] = Field(default_factory=list)
+    failed: list[dict[str, Any]] = Field(default_factory=list)

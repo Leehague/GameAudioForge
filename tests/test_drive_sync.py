@@ -24,6 +24,10 @@ def test_jangbaek_gaf_batch_validates_and_notebook_logs_run_log() -> None:
     nb_text = (REPO_ROOT / "deploy" / "colab_batch.ipynb").read_text(encoding="utf-8")
     assert "_run_log.json" in nb_text
     assert "gaf_colab_run_log_v1" in nb_text
+    assert "should_skip_resume" in nb_text
+    assert "prompt_changed" in nb_text
+    assert "seed_changed" in nb_text
+    assert "force_flag" in nb_text
 
 
 def test_cli_batch_push_and_pull_log_local_drive_dir(tmp_path: Path, capsys) -> None:
@@ -182,3 +186,76 @@ def test_drive_sync_gdrive_cli_update_and_retry(tmp_path: Path) -> None:
     log = adapter.pull_run_log(out_path=tmp_path / "log.json")
     assert log.status == "ok"
     assert log.generated_ids == ["sfx_roll"]
+
+
+def test_cli_batch_pull_ids_and_overwrite_local_drive_dir(tmp_path: Path, capsys) -> None:
+    fake_drive = tmp_path / "MyDrive_GameAudioForge"
+    outputs_dir = fake_drive / "outputs"
+    outputs_dir.mkdir(parents=True)
+    local_dl = tmp_path / "downloads"
+
+    # Create two assets in fake Drive outputs
+    for asset_id, body in (("sfx_coin", b"WAV_V1_COIN"), ("sfx_shield_up", b"WAV_V1_SHIELD")):
+        (outputs_dir / f"{asset_id}.wav").write_bytes(body)
+        (outputs_dir / f"{asset_id}.meta.json").write_text(
+            json.dumps({"id": asset_id, "version": 1}),
+            encoding="utf-8",
+        )
+    (outputs_dir / "_run_log.json").write_text("{}", encoding="utf-8")  # should be ignored by batch-pull
+
+    # 1. Pull only sfx_coin
+    rc = cli_main(
+        [
+            "batch-pull",
+            "--drive-dir",
+            str(fake_drive),
+            "--out-dir",
+            str(local_dl),
+            "--ids",
+            "sfx_coin",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    out1 = json.loads(capsys.readouterr().out)["batch_pull"]
+    assert out1["downloaded_files"] == ["sfx_coin.meta.json", "sfx_coin.wav"]
+    assert not (local_dl / "sfx_shield_up.wav").exists()
+
+    # 2. Update sfx_coin on Drive; pull WITHOUT --overwrite skips it
+    (outputs_dir / "sfx_coin.wav").write_bytes(b"WAV_V2_COIN")
+    rc = cli_main(
+        [
+            "batch-pull",
+            "--drive-dir",
+            str(fake_drive),
+            "--out-dir",
+            str(local_dl),
+            "--ids",
+            "sfx_coin",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    out2 = json.loads(capsys.readouterr().out)["batch_pull"]
+    assert out2["downloaded_files"] == []
+    assert out2["skipped_existing_files"] == ["sfx_coin.meta.json", "sfx_coin.wav"]
+    assert (local_dl / "sfx_coin.wav").read_bytes() == b"WAV_V1_COIN"
+
+    # 3. Pull WITH --overwrite replaces local file atomically
+    rc = cli_main(
+        [
+            "batch-pull",
+            "--drive-dir",
+            str(fake_drive),
+            "--out-dir",
+            str(local_dl),
+            "--ids",
+            "sfx_coin",
+            "--overwrite",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    out3 = json.loads(capsys.readouterr().out)["batch_pull"]
+    assert out3["downloaded_files"] == ["sfx_coin.meta.json", "sfx_coin.wav"]
+    assert (local_dl / "sfx_coin.wav").read_bytes() == b"WAV_V2_COIN"

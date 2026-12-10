@@ -9,7 +9,12 @@ import subprocess
 import tempfile
 from typing import Callable
 
-from game_audio_forge.core.batch import BatchJobManifest, BatchPushSummary, ColabRunLog
+from game_audio_forge.core.batch import (
+    BatchJobManifest,
+    BatchPullSummary,
+    BatchPushSummary,
+    ColabRunLog,
+)
 
 CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -164,6 +169,93 @@ class DriveSyncAdapter:
             raw_text = target_file.read_text(encoding="utf-8")
             return ColabRunLog.model_validate(json.loads(raw_text))
 
+    def pull_outputs(
+        self,
+        out_dir: Path,
+        *,
+        ids: list[str] | None = None,
+        overwrite: bool = False,
+    ) -> BatchPullSummary:
+        """Download Colab `.wav` and `.meta.json` outputs into `out_dir`."""
+
+        dst_root = Path(out_dir)
+        dst_root.mkdir(parents=True, exist_ok=True)
+        allowed_names: set[str] | None = None
+        if ids:
+            allowed_names = set()
+            for asset_id in ids:
+                allowed_names.add(f"{asset_id}.wav")
+                allowed_names.add(f"{asset_id}.meta.json")
+
+        def _is_target(filename: str) -> bool:
+            if not (filename.endswith(".wav") or filename.endswith(".meta.json")):
+                return False
+            if allowed_names is not None:
+                return filename in allowed_names
+            return True
+
+        if self.drive_dir is not None:
+            src_outputs = self.drive_dir / "outputs"
+            if not src_outputs.exists():
+                raise FileNotFoundError(f"Drive outputs directory not found: {src_outputs}")
+            summary = BatchPullSummary(
+                backend="local_drive_dir",
+                source=str(src_outputs),
+                out_dir=str(dst_root),
+            )
+            for src_file in sorted(src_outputs.iterdir()):
+                if not src_file.is_file() or not _is_target(src_file.name):
+                    continue
+                dst_file = dst_root / src_file.name
+                if not overwrite and dst_file.exists() and dst_file.stat().st_size > 0:
+                    summary.skipped_existing_files.append(src_file.name)
+                    continue
+                tmp_file = dst_root / f".{src_file.name}.tmp"
+                shutil.copy2(src_file, tmp_file)
+                tmp_file.replace(dst_file)
+                summary.downloaded_files.append(src_file.name)
+            return summary
+
+        root_id = self._find_folder_id(self.remote_folder)
+        outputs_id = self._find_child_id(root_id, "outputs", folder_only=True)
+        if outputs_id is None:
+            raise FileNotFoundError(
+                f"Folder '{self.remote_folder}/outputs' not found on Google Drive."
+            )
+
+        out_json = self._run_gdrive(["gdrive", "readonly", "ls", outputs_id, "--max", "500", "--json"])
+        entries = json.loads(out_json)
+        targets = [
+            e for e in entries
+            if e.get("mimeType") != _FOLDER_MIME and _is_target(str(e.get("name", "")))
+        ]
+        targets.sort(key=lambda e: str(e.get("name", "")))
+
+        summary = BatchPullSummary(
+            backend="gdrive_cli",
+            source=f"gdrive://{self.remote_folder}/outputs",
+            out_dir=str(dst_root),
+        )
+        for entry in targets:
+            name = str(entry["name"])
+            file_id = str(entry["id"])
+            dst_file = dst_root / name
+            if not overwrite and dst_file.exists() and dst_file.stat().st_size > 0:
+                summary.skipped_existing_files.append(name)
+                continue
+            tmp_file = dst_root / f".{name}.tmp"
+            try:
+                self._run_gdrive(["gdrive", "readonly", "download", file_id, "--out", str(tmp_file)])
+                if not tmp_file.exists() or tmp_file.stat().st_size == 0:
+                    raise RuntimeError("Downloaded empty file")
+                tmp_file.replace(dst_file)
+                summary.downloaded_files.append(name)
+            except Exception as exc:
+                if tmp_file.exists():
+                    tmp_file.unlink(missing_ok=True)
+                summary.failed.append({"file": name, "id": file_id, "error": str(exc)})
+        return summary
+
     def _run_gdrive(self, cmd: list[str]) -> str:
         last_err = ""
         for attempt in range(1, self._max_retries + 1):
@@ -198,7 +290,7 @@ class DriveSyncAdapter:
         *,
         folder_only: bool,
     ) -> str | None:
-        out = self._run_gdrive(["gdrive", "readonly", "ls", parent_id, "--json"])
+        out = self._run_gdrive(["gdrive", "readonly", "ls", parent_id, "--max", "500", "--json"])
         entries = json.loads(out)
         for entry in entries:
             if entry.get("name") != name:

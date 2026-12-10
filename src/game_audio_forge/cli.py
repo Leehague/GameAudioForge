@@ -142,6 +142,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_blog.add_argument("--json", action="store_true", dest="as_json")
 
+    # batch-pull (download Colab outputs/*.wav & *.meta.json from Google Drive)
+    p_bpull = sub.add_parser(
+        "batch-pull",
+        help="Download Colab generated .wav and .meta.json files from Google Drive outputs/",
+    )
+    p_bpull.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Local destination directory (default: <staging_dir>/colab_downloads)",
+    )
+    p_bpull.add_argument("--ids", default=None, help="Optional comma-separated subset of asset IDs to pull")
+    p_bpull.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing local files (use when pulling regenerated assets)",
+    )
+    p_bpull.add_argument("--remote-folder", default="GameAudioForge", help="Top-level Drive folder name")
+    p_bpull.add_argument(
+        "--drive-dir",
+        type=Path,
+        default=None,
+        help="Optional local Google Drive synced directory",
+    )
+    p_bpull.add_argument("--json", action="store_true", dest="as_json")
+
     # status / list
     p_status = sub.add_parser("status", aliases=["list"], help="List staged audio assets and review states")
     p_status.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
@@ -249,6 +275,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             run_log = sync.pull_run_log(out_path=args.out)
             _emit({"ok": True, "run_log": run_log.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "batch-pull":
+            sync = DriveSyncAdapter(
+                drive_dir=args.drive_dir,
+                remote_folder=args.remote_folder,
+            )
+            ids = [s.strip() for s in args.ids.split(",") if s.strip()] if args.ids else None
+            out_dir = args.out_dir if args.out_dir is not None else (config.staging_dir / "colab_downloads")
+            pull_summary = sync.pull_outputs(out_dir, ids=ids, overwrite=args.overwrite)
+            _emit({"ok": True, "batch_pull": pull_summary.model_dump()}, as_json=as_json)
             return 0
 
         if args.command in ("status", "list"):
