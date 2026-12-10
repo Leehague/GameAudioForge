@@ -247,15 +247,31 @@ def save_audio(
     samples: np.ndarray,
     sample_rate: int,
     fmt: Literal["ogg", "wav"],
+    *,
+    chunk_frames: int = 32768,
 ) -> Path:
-    """Write stereo audio to WAV (PCM_16) or OGG (VORBIS) via libsndfile."""
+    """Write stereo audio to WAV (PCM_16) or OGG (VORBIS) in bounded chunks.
+
+    Chunked writes avoid Windows thread stack overflows inside libsndfile/libvorbis
+    when encoding long (>10s) BGM buffers in a single call.
+    """
 
     path.parent.mkdir(parents=True, exist_ok=True)
     arr = ensure_stereo(samples)
-    if fmt == "ogg":
-        sf.write(str(path), arr, sample_rate, format="OGG", subtype="VORBIS")
-    else:
-        sf.write(str(path), arr, sample_rate, format="WAV", subtype="PCM_16")
+    sf_format = "OGG" if fmt == "ogg" else "WAV"
+    sf_subtype = "VORBIS" if fmt == "ogg" else "PCM_16"
+
+    with sf.SoundFile(
+        str(path),
+        mode="w",
+        samplerate=sample_rate,
+        channels=arr.shape[1],
+        format=sf_format,
+        subtype=sf_subtype,
+    ) as handle:
+        total = arr.shape[0]
+        for start in range(0, total, chunk_frames):
+            handle.write(arr[start : start + chunk_frames])
     return path
 
 

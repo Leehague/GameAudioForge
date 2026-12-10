@@ -85,3 +85,17 @@ def test_seamless_loop_seam_continuity() -> None:
     assert abs(applied - 1.0) < 0.01
     assert looped.shape[0] == raw.shape[0] - sr
     assert np.all(np.isfinite(looped))
+
+
+def test_save_long_ogg_does_not_stack_overflow_on_windows(tmp_path: Path) -> None:
+    """Regression test: chunked OGG Vorbis write must succeed for >30s stereo BGM."""
+
+    sr = 44100
+    long_bgm = _make_sine_stereo(32.0, sr=sr, amp=0.15)
+    out_file = tmp_path / "long_bgm.ogg"
+    save_audio(out_file, long_bgm, sr, fmt="ogg")
+
+    loaded, loaded_sr = load_audio(out_file)
+    assert loaded_sr == sr
+    assert loaded.shape[1] == 2
+    assert abs(loaded.shape[0] / sr - 32.0) < 0.1
