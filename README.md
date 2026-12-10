@@ -80,13 +80,27 @@ modal deploy deploy/modal_app.py
 - **BGM (4곡)**: Google AI Pro 혜택의 **Google Flow Music**에서 [docs/flow_music_prompts_jangbaek.md](docs/flow_music_prompts_jangbaek.md) 프롬프트로 WAV/MP3 생성 → `audio_tool.py import`
 - **SFX / UI (10종·12파일)**: **Google Colab + 5TB Drive**에서 `docs/colab_jobs_jangbaek_sfx.json`을 `MyDrive/GameAudioForge/jobs/colab_jobs.json`으로 업로드 후 [deploy/colab_batch.ipynb](deploy/colab_batch.ipynb) 실행 → `audio_tool.py import-batch`
 
-1. `docs/colab_jobs_jangbaek_sfx.json`을 Google Drive의 `MyDrive/GameAudioForge/jobs/colab_jobs.json`으로 업로드합니다.
-2. `deploy/colab_batch.ipynb`를 Google Colab에서 열고 GPU 런타임(T4/L4/A100)으로 실행합니다.
-   - **`USE_DRIVE_MODEL_CACHE = True`**: 최초 1회 다운로드한 모델을 Drive(`MyDrive/GameAudioForge/models/`)에 영구 아카이브하고, 이후 세션에서는 **Drive → Colab 로컬 SSD(`/tmp`)로 순차 복사 후 오프라인 로드**하여 FUSE 병목 없이 버전 고정 실행합니다.
-   - **`RESUME = True`**: 런타임이 중간에 끊겨도 이미 완료된 `<id>.wav` + `<id>.meta.json`은 자동 건너뛰며, 원자적 파일 저장(`.tmp` → rename)으로 반쪽 파일 손상을 방지합니다.
-3. Google Drive 동기화 폴더의 `outputs/`를 로컬 PC에서 한 번에 스테이징으로 임포트합니다(이미 스테이징된 ID는 자동 스킵, 재처리 시 `--overwrite`).
+1. 배치 작업 JSON을 검증 후 Google Drive의 `GameAudioForge/jobs/colab_jobs.json`으로 업로드합니다(`gdrive` CLI 또는 `--drive-dir` 로컬 동기화 폴더 모두 지원).
 
 ```powershell
+# gdrive CLI로 바로 업로드/업데이트
+python audio_tool.py batch-push --jobs jangbaek_gaf_batch.json --json
+
+# 또는 Windows Google Drive 동기화 폴더(G:\) 사용 시
+python audio_tool.py batch-push --jobs jangbaek_gaf_batch.json --drive-dir "G:\내 드라이브\GameAudioForge" --json
+```
+
+2. `deploy/colab_batch.ipynb`를 Google Colab에서 열고 GPU 런타임(T4/L4/A100)으로 **`모두 실행`**을 클릭합니다.
+   - **`USE_DRIVE_MODEL_CACHE = True`**: 최초 1회 다운로드한 모델을 Drive(`MyDrive/GameAudioForge/models/`)에 영구 아카이브하고, 이후 세션에서는 **Drive → Colab 로컬 SSD(`/tmp`)로 순차 복사 후 오프라인 로드**하여 FUSE 병목 없이 버전 고정 실행합니다.
+   - **`RESUME = True`**: 런타임이 중간에 끊겨도 이미 완료된 `<id>.wav` + `<id>.meta.json`은 자동 건너뛰며, 원자적 파일 저장(`.tmp` → rename)으로 반쪽 파일 손상을 방지합니다.
+   - **`outputs/_run_log.json` 자동 기록**: 성공·스킵·실패 항목과 에러 트레이스백을 실행 도중/종료 시 원자적으로 기록합니다.
+3. 실행 결과·에러 로그 확인 및 결과물 일괄 임포트:
+
+```powershell
+# Colab 실행 로그(_run_log.json) 원격 조회
+python audio_tool.py batch-pull-log --json
+
+# 생성된 음원 일괄 DSP -> audio_staging/ 적재 (이미 스테이징된 ID는 자동 스킵, 재처리 시 --overwrite)
 python audio_tool.py import-batch --dir "G:\내 드라이브\GameAudioForge\outputs" --json
 python audio_tool.py ui
 ```

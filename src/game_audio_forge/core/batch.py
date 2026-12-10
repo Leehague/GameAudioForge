@@ -140,3 +140,35 @@ class BatchImportSummary(BaseModel):
     imported_ids: list[str] = Field(default_factory=list)
     skipped_existing_ids: list[str] = Field(default_factory=list)
     failed: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ColabRunLog(BaseModel):
+    """Schema for Colab `outputs/_run_log.json` feedback log."""
+
+    schema_version: str = "gaf_colab_run_log_v1"
+    status: Literal["running", "ok", "partial", "error"] = "ok"
+    started_at: str | None = None
+    finished_at: str | None = None
+    elapsed_sec: float = 0.0
+    gpu_name: str = "unknown"
+    model_id: str = "stabilityai/stable-audio-open-1.0"
+    use_drive_model_cache: bool = True
+    resume: bool = True
+    jobs_file: str = ""
+    total_jobs: int = 0
+    generated_ids: list[str] = Field(default_factory=list)
+    skipped_ids: list[str] = Field(default_factory=list)
+    failed_jobs: list[dict[str, Any]] = Field(default_factory=list)
+    fatal_error: dict[str, Any] | None = None
+
+
+class BatchPushSummary(BaseModel):
+    """Structured result returned by `batch-push` CLI `--json`."""
+
+    backend: Literal["gdrive_cli", "local_drive_dir"]
+    action: Literal["created", "updated"]
+    local_jobs_path: str
+    remote_target: str
+    remote_file_id: str | None = None
+    job_count: int
+    job_ids: list[str] = Field(default_factory=list)

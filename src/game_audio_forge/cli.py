@@ -9,6 +9,7 @@ import sys
 from typing import Any, Sequence
 
 from game_audio_forge.core.config import AppConfig
+from game_audio_forge.core.drive_sync import DriveSyncAdapter
 from game_audio_forge.core.models import AssetRequest
 from game_audio_forge.core.pipeline import AudioPipeline
 
@@ -105,6 +106,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_imp_batch.add_argument("--json", action="store_true", dest="as_json")
 
+    # batch-push (validate gaf_batch_v1 JSON and upload/update on Google Drive)
+    p_bpush = sub.add_parser(
+        "batch-push",
+        help="Validate a batch jobs JSON (gaf_batch_v1) and upload/update it to Google Drive jobs/",
+    )
+    p_bpush.add_argument("--jobs", required=True, type=Path, help="Local batch JSON file (e.g. jangbaek_gaf_batch.json)")
+    p_bpush.add_argument("--remote-folder", default="GameAudioForge", help="Top-level Drive folder name")
+    p_bpush.add_argument("--remote-name", default="colab_jobs.json", help="Target filename inside Drive jobs/")
+    p_bpush.add_argument(
+        "--drive-dir",
+        type=Path,
+        default=None,
+        help="Optional local Google Drive synced directory (e.g. G:\\내 드라이브\\GameAudioForge); omits gdrive CLI",
+    )
+    p_bpush.add_argument("--json", action="store_true", dest="as_json")
+
+    # batch-pull-log (download Colab outputs/_run_log.json for feedback & error diagnosis)
+    p_blog = sub.add_parser(
+        "batch-pull-log",
+        help="Download and display Colab outputs/_run_log.json from Google Drive",
+    )
+    p_blog.add_argument("--remote-folder", default="GameAudioForge", help="Top-level Drive folder name")
+    p_blog.add_argument(
+        "--drive-dir",
+        type=Path,
+        default=None,
+        help="Optional local Google Drive synced directory",
+    )
+    p_blog.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional local path to save a copy of _run_log.json",
+    )
+    p_blog.add_argument("--json", action="store_true", dest="as_json")
+
     # status / list
     p_status = sub.add_parser("status", aliases=["list"], help="List staged audio assets and review states")
     p_status.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
@@ -194,6 +231,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ids=ids,
             )
             _emit({"ok": True, "batch_import": summary.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "batch-push":
+            sync = DriveSyncAdapter(
+                drive_dir=args.drive_dir,
+                remote_folder=args.remote_folder,
+            )
+            push_summary = sync.push_jobs(args.jobs, remote_name=args.remote_name)
+            _emit({"ok": True, "batch_push": push_summary.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "batch-pull-log":
+            sync = DriveSyncAdapter(
+                drive_dir=args.drive_dir,
+                remote_folder=args.remote_folder,
+            )
+            run_log = sync.pull_run_log(out_path=args.out)
+            _emit({"ok": True, "run_log": run_log.model_dump()}, as_json=as_json)
             return 0
 
         if args.command in ("status", "list"):
