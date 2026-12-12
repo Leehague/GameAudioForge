@@ -14,7 +14,9 @@ from game_audio_forge.core.batch import (
     BatchPullSummary,
     BatchPushSummary,
     ColabRunLog,
+    DatasetPushSummary,
 )
+from game_audio_forge.core.dataset_prep import pack_dataset_zip
 
 CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -255,6 +257,75 @@ class DriveSyncAdapter:
                     tmp_file.unlink(missing_ok=True)
                 summary.failed.append({"file": name, "id": file_id, "error": str(exc)})
         return summary
+
+    def push_dataset(
+        self,
+        dataset_dir: Path,
+        *,
+        dataset_name: str | None = None,
+    ) -> DatasetPushSummary:
+        """Zip a prepared LoRA dataset folder and upload/update it to Drive `datasets/<name>.zip`."""
+
+        src_dir = Path(dataset_dir)
+        resolved_name = (dataset_name or src_dir.name).strip()
+        remote_zip_name = f"{resolved_name}.zip"
+
+        with tempfile.TemporaryDirectory(prefix="gaf_ds_zip_") as tmp_dir:
+            zip_path = pack_dataset_zip(src_dir, Path(tmp_dir) / remote_zip_name)
+            zip_size = zip_path.stat().st_size
+
+            if self.drive_dir is not None:
+                ds_dir = self.drive_dir / "datasets"
+                ds_dir.mkdir(parents=True, exist_ok=True)
+                dst = ds_dir / remote_zip_name
+                existed = dst.exists()
+                tmp_dst = dst.with_suffix(".zip.tmp")
+                shutil.copy2(zip_path, tmp_dst)
+                tmp_dst.replace(dst)
+                return DatasetPushSummary(
+                    backend="local_drive_dir",
+                    action="updated" if existed else "created",
+                    dataset_name=resolved_name,
+                    local_dataset_dir=str(src_dir),
+                    remote_target=str(dst),
+                    remote_file_id=None,
+                    zip_size_bytes=zip_size,
+                )
+
+            root_id = self._find_folder_id(self.remote_folder)
+            datasets_folder_id = self._find_child_id(root_id, "datasets", folder_only=True)
+            if datasets_folder_id is None:
+                self._run_gdrive(["gdrive", "mutate", "mkdir", "datasets", "--parent", root_id])
+                datasets_folder_id = self._find_child_id(root_id, "datasets", folder_only=True)
+                if datasets_folder_id is None:
+                    raise RuntimeError("Created 'datasets' folder on Drive but could not resolve its ID.")
+
+            existing_id = self._find_child_id(datasets_folder_id, remote_zip_name, folder_only=False)
+            if existing_id is not None:
+                self._run_gdrive(["gdrive", "mutate", "update", existing_id, str(zip_path)])
+                return DatasetPushSummary(
+                    backend="gdrive_cli",
+                    action="updated",
+                    dataset_name=resolved_name,
+                    local_dataset_dir=str(src_dir),
+                    remote_target=f"gdrive://{self.remote_folder}/datasets/{remote_zip_name}",
+                    remote_file_id=existing_id,
+                    zip_size_bytes=zip_size,
+                )
+
+            self._run_gdrive(
+                ["gdrive", "mutate", "upload", str(zip_path), "--parent", datasets_folder_id]
+            )
+            new_id = self._find_child_id(datasets_folder_id, remote_zip_name, folder_only=False)
+            return DatasetPushSummary(
+                backend="gdrive_cli",
+                action="created",
+                dataset_name=resolved_name,
+                local_dataset_dir=str(src_dir),
+                remote_target=f"gdrive://{self.remote_folder}/datasets/{remote_zip_name}",
+                remote_file_id=new_id,
+                zip_size_bytes=zip_size,
+            )
 
     def _run_gdrive(self, cmd: list[str]) -> str:
         last_err = ""

@@ -14,7 +14,8 @@ GameAudioForge/
 ├── audio_tool.py                     # 루트 CLI & GUI 진입점
 ├── deploy/
 │   ├── modal_app.py                  # Modal Serverless GPU 워커 (Stable Audio Open 1.0)
-│   └── colab_batch.ipynb             # Google Colab + Drive 배치 생성 노트북 (영구 캐시 토글 + Resume)
+│   ├── colab_batch.ipynb             # Google Colab + Drive 배치 생성 노트북 (Smart Resume + LoRA 적용)
+│   └── colab_train_lora.ipynb        # 국립국악원(공공누리 1유형) 기반 Stable Audio Open LoRA 전이 학습 노트북
 ├── docs/
 │   ├── export_contract_jangbaek.md      # 제 1 고객(장백비록) Export 계약 샘플
 │   ├── colab_jobs_jangbaek_sfx.json     # 장백비록 데모 전체 SFX/UI 전용 Colab 배치 (바인딩 100% 커버)
@@ -108,6 +109,21 @@ python audio_tool.py batch-pull --overwrite --ids sfx_coin,sfx_shield_up --json
 python audio_tool.py import-batch --dir audio_staging\colab_downloads --json
 python audio_tool.py ui
 ```
+
+### 조선 국악 LoRA 전이 학습 (국립국악원 디지털 국악음원 — 공공누리 제1유형)
+
+1. [국립국악원 국악기 디지털 음원](https://www.gugak.go.kr)에 **회원 로그인** 후 원하는 국악기 WAV(가야금·대금·해금·편경·징·북 등 20~50개, 1회 최대 30개 선택)를 로컬 폴더(예: `.\gugak_raw\`)로 내려받습니다. *(공공누리 제1유형: 출처표시 조건 상업 이용·변형 가능)*
+2. 로컬에서 44.1kHz 스테레오 통일 + 무음 트리밍 + 한글 국악기명→영어 캡션 자동 매핑 + `ATTRIBUTION.txt` 생성 후 Drive로 ZIP 업로드:
+
+```powershell
+python audio_tool.py dataset-prep --src .\gugak_raw --name joseon_gugak --trigger joseon_gugak --json
+python audio_tool.py dataset-push --dir audio_staging\datasets\joseon_gugak --json
+```
+
+3. `deploy/colab_train_lora.ipynb`를 Colab GPU 런타임으로 열고 **`모두 실행`** 클릭:
+   - VAE/T5 사전 인코딩 후 CPU 오프로딩으로 T4 15GB VRAM에서도 안정적으로 `StableAudioDiTModel` PEFT LoRA 학습
+   - 학습 완료 시 `MyDrive/GameAudioForge/loras/joseon_gugak/`에 LoRA 어댑터 + 청취 샘플 저장 (`EXPORT_MERGED_PIPELINE=True` 선택 시 독립 병합 풀 모델도 `models/joseon_gugak/`에 저장)
+4. 이후 `deploy/colab_batch.ipynb`에서 **`LORA_NAME = "joseon_gugak"`**을 지정하고 프롬프트에 트리거 워드(`joseon_gugak`)를 넣어 생성하면 전이 학습된 조선 국악 음색이 반영됩니다.
 
 ---
 

@@ -9,6 +9,7 @@ import sys
 from typing import Any, Sequence
 
 from game_audio_forge.core.config import AppConfig
+from game_audio_forge.core.dataset_prep import prepare_gugak_dataset
 from game_audio_forge.core.drive_sync import DriveSyncAdapter
 from game_audio_forge.core.models import AssetRequest
 from game_audio_forge.core.pipeline import AudioPipeline
@@ -168,6 +169,40 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_bpull.add_argument("--json", action="store_true", dest="as_json")
 
+    # dataset-prep (preprocess National Gugak Center WAV/ZIP files into LoRA training dataset)
+    p_dprep = sub.add_parser(
+        "dataset-prep",
+        help="Preprocess National Gugak Center (KOGL-1) WAV/ZIP downloads into a LoRA training dataset",
+    )
+    p_dprep.add_argument("--src", required=True, type=Path, help="Folder containing downloaded Gugak WAV/ZIP files")
+    p_dprep.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output dataset directory (default: <staging_dir>/datasets/<name>)",
+    )
+    p_dprep.add_argument("--name", default="joseon_gugak", help="Dataset & LoRA name")
+    p_dprep.add_argument("--trigger", default="joseon_gugak", help="Trigger token injected into every caption")
+    p_dprep.add_argument("--max-sec", type=float, default=15.0, help="Maximum clip duration in seconds")
+    p_dprep.add_argument("--min-sec", type=float, default=0.2, help="Minimum clip duration after silence trim")
+    p_dprep.add_argument("--json", action="store_true", dest="as_json")
+
+    # dataset-push (zip & upload prepared LoRA dataset to Google Drive datasets/<name>.zip)
+    p_dpush = sub.add_parser(
+        "dataset-push",
+        help="Zip and upload a prepared LoRA dataset to Google Drive datasets/<name>.zip",
+    )
+    p_dpush.add_argument("--dir", required=True, type=Path, dest="dataset_dir", help="Prepared dataset directory")
+    p_dpush.add_argument("--name", default=None, help="Remote dataset name (defaults to folder name)")
+    p_dpush.add_argument("--remote-folder", default="GameAudioForge", help="Top-level Drive folder name")
+    p_dpush.add_argument(
+        "--drive-dir",
+        type=Path,
+        default=None,
+        help="Optional local Google Drive synced directory",
+    )
+    p_dpush.add_argument("--json", action="store_true", dest="as_json")
+
     # status / list
     p_status = sub.add_parser("status", aliases=["list"], help="List staged audio assets and review states")
     p_status.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
@@ -286,6 +321,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_dir = args.out_dir if args.out_dir is not None else (config.staging_dir / "colab_downloads")
             pull_summary = sync.pull_outputs(out_dir, ids=ids, overwrite=args.overwrite)
             _emit({"ok": True, "batch_pull": pull_summary.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "dataset-prep":
+            out_dir = args.out if args.out is not None else (config.staging_dir / "datasets" / args.name)
+            prep_summary = prepare_gugak_dataset(
+                args.src,
+                out_dir,
+                dataset_name=args.name,
+                trigger_word=args.trigger,
+                min_duration_sec=args.min_sec,
+                max_duration_sec=args.max_sec,
+            )
+            _emit({"ok": True, "dataset_prep": prep_summary.model_dump()}, as_json=as_json)
+            return 0
+
+        if args.command == "dataset-push":
+            sync = DriveSyncAdapter(
+                drive_dir=args.drive_dir,
+                remote_folder=args.remote_folder,
+            )
+            push_summary = sync.push_dataset(args.dataset_dir, dataset_name=args.name)
+            _emit({"ok": True, "dataset_push": push_summary.model_dump()}, as_json=as_json)
             return 0
 
         if args.command in ("status", "list"):

@@ -44,6 +44,8 @@ class BatchJobItem(BaseModel):
     target_lufs: float | None = None
     crossfade_sec: float | None = Field(default=None, ge=0.0, le=10.0)
     force: bool = False
+    lora: str | None = None
+    lora_scale: float | None = Field(default=None, ge=0.0, le=2.0)
 
     @field_validator("id")
     @classmethod
@@ -184,3 +186,15 @@ class BatchPullSummary(BaseModel):
     downloaded_files: list[str] = Field(default_factory=list)
     skipped_existing_files: list[str] = Field(default_factory=list)
     failed: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DatasetPushSummary(BaseModel):
+    """Structured result returned by `dataset-push` CLI `--json`."""
+
+    backend: Literal["gdrive_cli", "local_drive_dir"]
+    action: Literal["created", "updated"]
+    dataset_name: str
+    local_dataset_dir: str
+    remote_target: str
+    remote_file_id: str | None = None
+    zip_size_bytes: int
